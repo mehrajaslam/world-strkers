@@ -94,12 +94,30 @@ function extractGroundingSources(response: unknown): {
   };
 }
 
-app.get('/api/maps-config', (_req: Request, res: Response) => {
-  const apiKey =
+function resolvePublicMapsKey(): string {
+  const candidate =
     process.env.VITE_GOOGLE_MAPS_API_KEY ||
     process.env.GOOGLE_MAPS_API_KEY ||
+    process.env.MAPS_API_KEY ||
     '';
-  res.json({ apiKey });
+  if (!candidate || candidate === 'MY_GOOGLE_MAPS_API_KEY') {
+    return '';
+  }
+  return candidate;
+}
+
+function injectMapsKeyIntoHtml(html: string): string {
+  const key = resolvePublicMapsKey();
+  const scriptTag = `<script>window.__GMP_API_KEY__=${JSON.stringify(key)};</script>`;
+  if (html.includes('</head>')) {
+    return html.replace('</head>', `${scriptTag}</head>`);
+  }
+  return `${scriptTag}${html}`;
+}
+
+app.get('/api/maps-config', (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.json({ apiKey: resolvePublicMapsKey() });
 });
 
 app.post('/api/grounding/verify-club', async (req: Request, res: Response) => {
@@ -214,16 +232,33 @@ async function startServer() {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
-      appType: 'spa',
+      appType: 'custom',
     });
     app.use(vite.middlewares);
+
+    app.use(async (req: Request, res: Response, next) => {
+      if (req.method !== 'GET' || req.originalUrl.startsWith('/api/')) {
+        next();
+        return;
+      }
+      try {
+        const indexPath = path.resolve(__dirname, 'index.html');
+        const template = fs.readFileSync(indexPath, 'utf-8');
+        const transformed = await vite.transformIndexHtml(req.originalUrl, template);
+        const html = injectMapsKeyIntoHtml(transformed);
+        res.status(200).set({ 'Content-Type': 'text/html', 'Cache-Control': 'no-store' }).end(html);
+      } catch (e) {
+        next(e);
+      }
+    });
   } else {
     const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
+    app.use(express.static(distDir, { index: false }));
     app.get('/{*splat}', (_req: Request, res: Response) => {
       const indexFile = path.join(distDir, 'index.html');
       if (fs.existsSync(indexFile)) {
-        res.sendFile(indexFile);
+        const html = injectMapsKeyIntoHtml(fs.readFileSync(indexFile, 'utf-8'));
+        res.status(200).set({ 'Content-Type': 'text/html', 'Cache-Control': 'no-store' }).send(html);
       } else {
         res.status(404).send('Build output not found.');
       }

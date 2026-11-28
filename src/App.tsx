@@ -1,16 +1,28 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { APIProvider } from '@vis.gl/react-google-maps';
 import { AcademyMapExplorer } from './components/AcademyMapExplorer';
+
+function getInitialMapsKey(): string {
+  const runtimeKey = (window as unknown as { __GMP_API_KEY__?: string })
+    .__GMP_API_KEY__;
+  if (runtimeKey && runtimeKey !== 'MY_GOOGLE_MAPS_API_KEY') {
+    return runtimeKey;
+  }
+  const viteKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '';
+  if (viteKey && viteKey !== 'MY_GOOGLE_MAPS_API_KEY') {
+    return viteKey;
+  }
+  return '';
+}
 
 export default function App() {
   const [quotaExceeded, setQuotaExceeded] = useState(false);
   const [language, setLanguage] = useState<'en' | 'ar'>('en');
-  const [apiKey, setApiKey] = useState<string>(
-    import.meta.env.VITE_GOOGLE_MAPS_API_KEY || ''
+  const [apiKey, setApiKey] = useState<string>(() => getInitialMapsKey());
+  const [keyChecked, setKeyChecked] = useState<boolean>(() =>
+    Boolean(getInitialMapsKey())
   );
-  const [keyChecked, setKeyChecked] = useState<boolean>(
-    Boolean(import.meta.env.VITE_GOOGLE_MAPS_API_KEY)
-  );
+  const [retrying, setRetrying] = useState(false);
 
   useEffect(() => {
     const handleQuotaExceeded = () => setQuotaExceeded(true);
@@ -20,30 +32,43 @@ export default function App() {
     };
   }, []);
 
+  const fetchMapsConfig = useCallback(async () => {
+    setRetrying(true);
+    const maxAttempts = 3;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      try {
+        const res = await fetch('/api/maps-config', {
+          cache: 'no-store',
+          credentials: 'same-origin',
+        });
+        const contentType = res.headers.get('content-type') || '';
+        if (res.ok && contentType.includes('application/json')) {
+          const data = (await res.json()) as { apiKey?: string };
+          if (data.apiKey && data.apiKey !== 'MY_GOOGLE_MAPS_API_KEY') {
+            setApiKey(data.apiKey);
+            setKeyChecked(true);
+            setRetrying(false);
+            return;
+          }
+        }
+      } catch {
+        // Retry briefly if server is warming up
+      }
+      if (attempt < maxAttempts - 1) {
+        await new Promise((r) => window.setTimeout(r, 700));
+      }
+    }
+    setKeyChecked(true);
+    setRetrying(false);
+  }, []);
+
   useEffect(() => {
     if (apiKey) {
       setKeyChecked(true);
       return;
     }
-
-    let cancelled = false;
-    fetch('/api/maps-config')
-      .then((res) => res.json())
-      .then((data: { apiKey?: string }) => {
-        if (cancelled) return;
-        if (data.apiKey) {
-          setApiKey(data.apiKey);
-        }
-        setKeyChecked(true);
-      })
-      .catch(() => {
-        if (!cancelled) setKeyChecked(true);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [apiKey]);
+    void fetchMapsConfig();
+  }, [apiKey, fetchMapsConfig]);
 
   return (
     <div className="flex flex-col h-screen min-h-screen">
@@ -70,15 +95,22 @@ export default function App() {
         </div>
       ) : !apiKey ? (
         <div className="flex-1 flex items-center justify-center bg-slate-50 p-6">
-          <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-6 space-y-3 text-center">
+          <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-6 space-y-4 text-center">
             <h1 className="font-display text-2xl font-bold text-slate-950">
               Google Maps API Key Pending
             </h1>
             <p className="text-sm text-slate-600">
-              Your Google Maps API key is not yet active in this runtime.
-              Please enable Google Maps Platform in Settings or restart the
-              preview server.
+              The Google Maps runtime configuration is still initializing or the
+              key is not yet active in this environment.
             </p>
+            <button
+              type="button"
+              onClick={() => void fetchMapsConfig()}
+              disabled={retrying}
+              className="inline-flex items-center justify-center px-4 py-2 text-xs font-semibold text-white bg-red-700 rounded-lg hover:bg-red-800 disabled:opacity-60"
+            >
+              {retrying ? 'Checking Runtime...' : 'Retry Connection'}
+            </button>
           </div>
         </div>
       ) : (

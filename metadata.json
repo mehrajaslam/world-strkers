@@ -1,0 +1,10 @@
+{
+  "name": "World Striker TKD Academy Map",
+  "description": "Interactive Google Maps hub for World Striker TKD Academy at Talent Ville, Al Khobar, Saudi Arabia, featuring exact location verification, live directions, Street View, nearby amenities, and Gemini Maps Grounding.",
+  "requestFramePermissions": [
+    "geolocation"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
